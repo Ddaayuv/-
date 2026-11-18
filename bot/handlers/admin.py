@@ -451,7 +451,7 @@ async def backup_now(m, session):
     finally:
         if os.path.exists(path):
             os.remove(path)
-@router.message(Command("restore"))
+@router.message(Command("restore"), ~F.document, ~F.reply_to_message.document)
 async def restore_cmd(m):
     if not owner(m.from_user.id):return
     await m.answer("♻️ أرسل ملف النسخة الاحتياطية (.json) مع كتابة /restore في تعليق الملف، أو رد على الملف بالأمر /restore. الاسترجاع يضيف فقط ما هو مفقود ولا يحذف أو يعدّل شيئاً موجوداً.")
