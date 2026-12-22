@@ -73,7 +73,7 @@ def _split_blocks(raw: str) -> tuple[str, list[str], list[list[str]]]:
         if current and any(x.strip() for x in current):
             blocks.append(current)
         title = preamble[0][:MAX_TITLE] if preamble else ""
-        return title, preamble[1:], blocks
+        return _safe(title), preamble[1:], blocks
     return "", [], ([lines] if any(line.strip() for line in lines) else [])
 
 
@@ -117,6 +117,11 @@ def _add_labels(lines: list[str]) -> list[str]:
         return lines
     labeled = [f"{chr(65 + i)}) {text}" for i, text in enumerate(options)]
     return stem + labeled + lines[end:]
+
+
+def _safe(value: str) -> str:
+    """Lookalike characters, so Telegram never reads tags or codes as HTML."""
+    return value.replace("<", "‹").replace(">", "›").replace("&", "＆")
 
 
 def parse_quiz_text(raw: str) -> dict[str, Any]:
@@ -218,10 +223,10 @@ def parse_quiz_text(raw: str) -> dict[str, Any]:
                     item_issues.append(f"الإجابة «{correct_raw}» ليست حرف اختيار معروفاً ولا تطابق اختياراً واحداً")
         question = {
             "number": number,
-            "text": question_text,
-            "options": [{"label": option["label"], "text": f"{option['label']}) {option['text']}"} for option in options],
+            "text": _safe(question_text),
+            "options": [{"label": option["label"], "text": f"{option['label']}) {_safe(option['text'])}"} for option in options],
             "correct_option_index": correct_index,
-            "explanation": explanation or None,
+            "explanation": _safe(explanation) or None,
             "issues": item_issues,
         }
         questions.append(question)
