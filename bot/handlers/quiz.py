@@ -22,6 +22,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import InputPollOption
 from aiogram.types import (BufferedInputFile, CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message, PollAnswer)
 from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -103,6 +104,17 @@ def _preview(parsed: dict) -> str:
     return "\n".join(lines)
 
 
+def _split_preview(preview: str, limit: int = 3200) -> list[str]:
+    """Splits only between questions, so an HTML tag is never cut in half."""
+    chunks: list[str] = []
+    for block in preview.split("\n\n"):
+        if chunks and len(chunks[-1]) + len(block) + 2 <= limit:
+            chunks[-1] += "\n\n" + block
+        else:
+            chunks.append(block)
+    return chunks
+
+
 def _problems_text(parsed: dict) -> str:
     lines = ["⚠️ لم أتمكن من اعتماد الاختبار. أصلح الأخطاء التالية ثم أرسل النص كاملاً:"]
     lines.extend("• " + esc(issue) for issue in parsed["issues"][:30])
@@ -128,6 +140,11 @@ async def _save_quiz(session, user_id: int, raw: str, parsed: dict) -> Quiz:
     return quiz
 
 
+def _labeled(option: dict) -> str:
+    text, prefix = str(option["text"]), f"{option['label']}) "
+    return text if text.startswith(prefix) else prefix + text
+
+
 def _poll_payload(question: QuizQuestion, total: int, anonymous: bool) -> dict:
     """Arguments for send_poll. Text is HTML-escaped and sent with parse_mode=HTML explicitly:
     the bot's default parse mode is HTML, so a question like "ما ناتج <script>" would otherwise
@@ -136,7 +153,8 @@ def _poll_payload(question: QuizQuestion, total: int, anonymous: bool) -> dict:
     payload = {
         "question": esc(f"{question.number}/{total} {question.question}"[:300]),
         "question_parse_mode": "HTML",
-        "options": [str(opt["text"])[:100] for opt in options],
+        # Plain text (no HTML parsing), shown with its letter: "A) <ins>"
+        "options": [InputPollOption(text=_labeled(opt)[:100], text_parse_mode=None) for opt in options],
         "type": "quiz",
         "is_anonymous": anonymous,
         "correct_option_id": question.correct_option_index,
@@ -1083,9 +1101,9 @@ async def receive_quiz_text(message: Message, state: FSMContext):
     await state.update_data(quiz_raw=raw, quiz_parsed=parsed)
     await state.set_state(QuizInput.confirm)
     preview = _preview(parsed)
-    for start in range(0, len(preview), 3200):
-        await message.answer(preview[start:start + 3200],
-                             reply_markup=_kb(confirm=True) if start + 3200 >= len(preview) else None)
+    chunks = _split_preview(preview)
+    for i, chunk in enumerate(chunks, 1):
+        await message.answer(chunk, reply_markup=_kb(confirm=True) if i == len(chunks) else None)
 
 
 @router.message(QuizInput.confirm)
