@@ -19,7 +19,7 @@ _QUESTION_START = re.compile(
 )
 _OPTION_START = re.compile(r"^\s*(?P<label>[A-Za-z]|[ء-ي]{1,2})\s*[).．.：:\-]\s*(?P<text>.*?)\s*$")
 _ANSWER_START = re.compile(
-    r"^\s*(?:الإجابة\s*الصحيحة|الاجابة\s*الصحيحة|الإجابة|الاجابة|correct(?:\s+answer)?)\s*[:：=\-]\s*(.*?)\s*$",
+    r"^\s*(?:الإجابة\s*الصحيحة|الاجابة\s*الصحيحة|الإجابة|الاجابة|correct(?:\s+answer)?|answer)\s*[:：=\-]\s*(.*?)\s*$",
     re.IGNORECASE,
 )
 _EXPLANATION_START = re.compile(
@@ -101,6 +101,24 @@ def _explicit_question_numbers(raw: str) -> list[int]:
     return numbers
 
 
+def _add_labels(lines: list[str]) -> list[str]:
+    """Adds A-F to options that were written without letters."""
+    lines = [line for line in lines if line.strip()]
+    end = next((i for i, line in enumerate(lines)
+                if _ANSWER_START.match(line) or _EXPLANATION_START.match(line)), len(lines))
+    body = lines[:end]
+    if any(_OPTION_START.match(line) for line in body):
+        return lines  # already has letters
+    marks = [i for i, line in enumerate(body) if line.rstrip().endswith(("?", "؟", ":"))]
+    if not marks:
+        return lines
+    stem, options = body[:marks[-1] + 1], body[marks[-1] + 1:]
+    if not 2 <= len(options) <= 6:
+        return lines
+    labeled = [f"{chr(65 + i)}) {text}" for i, text in enumerate(options)]
+    return stem + labeled + lines[end:]
+
+
 def parse_quiz_text(raw: str) -> dict[str, Any]:
     if not isinstance(raw, str) or not raw.strip():
         return {"title": "", "questions": [], "issues": ["أرسل نص الأسئلة أولاً."], "warnings": [],
@@ -118,7 +136,7 @@ def parse_quiz_text(raw: str) -> dict[str, Any]:
         correct_raw: str | None = None
         after_answer = False
         in_explanation = False
-        for line in lines:
+        for line in _add_labels(lines):
             if not line.strip():
                 continue
             answer_match = _ANSWER_START.match(line)
@@ -148,7 +166,7 @@ def parse_quiz_text(raw: str) -> dict[str, Any]:
                 stem_lines.append(line.strip())
             elif line.strip():
                 issues.append(f"السؤال {number}: يوجد نص بعد سطر الإجابة الصحيحة، راجعه يدوياً.")
-        question_text = " ".join(stem_lines).strip()
+        question_text = "\n".join(stem_lines).strip()
         explanation = " ".join(p for p in explanation_parts if p).strip()
         if len(explanation) > MAX_EXPLANATION:
             explanation = explanation[:MAX_EXPLANATION].rstrip()
@@ -174,7 +192,7 @@ def parse_quiz_text(raw: str) -> dict[str, Any]:
             text_value = option["text"]
             if not text_value:
                 item_issues.append(f"نص الاختيار «{option['label']}» فارغ")
-            if len(text_value) > 100:
+            if len(f"{option['label']}) {text_value}") > 100:
                 item_issues.append(f"نص الاختيار «{option['label']}» يتجاوز 100 حرف، وهو حد Telegram poll")
             normalized = _key(text_value)
             if normalized and normalized in option_text_seen:
@@ -201,7 +219,7 @@ def parse_quiz_text(raw: str) -> dict[str, Any]:
         question = {
             "number": number,
             "text": question_text,
-            "options": [{"label": option["label"], "text": option["text"]} for option in options],
+            "options": [{"label": option["label"], "text": f"{option['label']}) {option['text']}"} for option in options],
             "correct_option_index": correct_index,
             "explanation": explanation or None,
             "issues": item_issues,
